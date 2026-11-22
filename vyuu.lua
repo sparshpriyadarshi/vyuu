@@ -4,23 +4,45 @@
 local os = require("os")
 local math = require("math")
 local string = require("string")
+local inspect = require("inspect")
 ---@type uv
 local uv = require("luv")
 
+ARGS = arg -- ofc
+
+
 -- -------
 -- CONFIGURATION
----@type Config
-local DEFAULT_CFG = {
-	cli_usage = "error!\n  Usage: vyoo.lua <the-filepath>\n",
-	console_width = 80,
-	console_height = 40,
-	tabwidth = 4,
-	term_colors = { -- making sense of these atm not a priority TODO fix
-		reset = "\27[0m",
-		overall = "\27[47;30m",
-		section = "\27[1;44;37m",
-		section_alt = "\27[1;45;37m",
-	}
+CLI_USAGE = "Usage: vyoo.lua <the-filepath>"
+HELP = [[ Usage: vyoo.lua <the-filepath>
+
+----------------------------------------------------
+vyuu: experimental terminal file "view"-er or pager.
+----------------------------------------------------
+- scroll using UP | DOWN or PAGEUP | PAGEDOWN
+
+- / to perform text search
+-- In search mode press n | p for goto next | prev match
+-- ESCAPE out to leave the search mode. (return to Normal mode)
+
+- ESCAPE or q to quit (in normal mode)
+
+- ? to view this help-overlay
+
+											...Press ESCAPE to close this overlay
+
+---
+   Handmade in Lua.
+]]
+CONSOLE_WIDTH = 80
+CONSOLE_HEIGHT = 40
+TABWIDTH = 4
+TERM_COLORS = { -- making sense of these atm not a priority TODO fix
+	RESET = "\27[0m",
+	OVERALL = "\27[47;30m",
+	SECTION = "\27[1;44;37m",
+	SECTION_ALT = "\27[1;45;37m",
+	OVERLAY = "\27[1;44;33m" -- 1 for bright
 }
 
 -- --------------
@@ -30,7 +52,8 @@ local TERM_CODES = {
 	-- clear all, move to origin, clear the line
 	CLEAR = "\27[3J\27[H\27[2J",
 	-- CLEAR = "\27[3J",
-	-- CURSOR_RC = "\27[4,4H",
+	CURSOR_R_C = "\27[%d;%dH",
+	CURSOR_ORIGIN = "\27[1;1H",
 	ERASE_INLINE = "\27[K", --from cursor to eol
 }
 
@@ -56,10 +79,69 @@ local UV_TTY_MODE_NORMAL = 0
 local UV_TTY_MODE_RAW = 1
 local TICK_MS = 100
 
+---@class Coord
+---@field r integer
+---@field c integer
+Coord = {}
+function Coord.new(r, c) -- row,col
+	return { r = r, c = c }
+end
+function Coord.clone(coord)
+	return { r = coord.r, c = coord.c }
+end
+
+---@class Curs
+---@field r integer
+---@field c integer
+local Curs = {}        -- barely a cursor...
+function Curs.new(r, c) --row,col
+	return { r = r, c = c }
+end
+
+---@return Curs
+function Curs.fromCoord(coord)
+	return { r = coord.r, c = coord.c }
+end
+function Curs.set(curs, r, c)
+	curs.r = r
+	curs.c = c
+end
+function Curs.tostring(curs) -- todo fix
+	return string.format("curs(%d,%d)",curs.r,curs.c)
+end
+
+---@param curs Curs
+---@return string
+function Curs.cmd(curs)
+	return string.format("\27[%d;%dH",curs.r,curs.c)
+end
+function Curs.down(curs)
+	curs.r = curs.r + 1
+end
+function Curs.up(curs)
+	curs.r = curs.r - 1
+end
+function Curs.left(curs)
+	curs.c = curs.c - 1
+end
+function Curs.right(curs)
+	curs.c = curs.c + 1
+end
+
+---
 
 -- -------
 --- UTILS
 ---
+
+local function sanitizeTabs(s, tabwidth)
+	return string.gsub(s, "\t", string.rep(" ", tabwidth)) -- sub the tabs
+end
+
+local function splitByNewlines(s)
+	return string.gmatch(s, ".-\r?\n") -- for line in (text .. "\n"):gmatch("(.-)\r?\n")
+end
+
 
 ---takes text lines and decorates in a "header format"
 ---@param line1 string
@@ -67,10 +149,10 @@ local TICK_MS = 100
 ---@return string
 local function header(line1, line2)
 	assert(line1 ~= nil and line2 ~= nil)
-	local l1_formatted = DEFAULT_CFG.term_colors.reset ..
-		DEFAULT_CFG.term_colors.section .. line1 .. TERM_CODES.ERASE_INLINE .. DEFAULT_CFG.term_colors.reset .. "\n"
-	local l2_formatted = DEFAULT_CFG.term_colors.reset ..
-		DEFAULT_CFG.term_colors.section .. line2 .. TERM_CODES.ERASE_INLINE .. DEFAULT_CFG.term_colors.reset .. "\n"
+	local l1_formatted =TERM_COLORS.RESET ..
+	TERM_COLORS.SECTION .. line1 .. TERM_CODES.ERASE_INLINE ..TERM_COLORS.RESET .. "\n"
+	local l2_formatted =TERM_COLORS.RESET ..
+		TERM_COLORS.SECTION .. line2 .. TERM_CODES.ERASE_INLINE ..TERM_COLORS.RESET.. "\n"
 
 	local header_formatted = l1_formatted .. l2_formatted
 	return header_formatted
@@ -82,10 +164,10 @@ end
 ---@return string
 local function footer(line1, line2)
 	assert(line1 ~= nil and line2 ~= nil)
-	local footer1_formatted = DEFAULT_CFG.term_colors.reset ..
-		DEFAULT_CFG.term_colors.section .. line1 .. TERM_CODES.ERASE_INLINE .. DEFAULT_CFG.term_colors.reset .. "\n"
-	local footer2_formatted = DEFAULT_CFG.term_colors.reset ..
-		DEFAULT_CFG.term_colors.section_alt .. line2 .. TERM_CODES.ERASE_INLINE .. DEFAULT_CFG.term_colors.reset
+	local footer1_formatted = TERM_COLORS.RESET ..
+		TERM_COLORS.SECTION .. line1 .. TERM_CODES.ERASE_INLINE .. TERM_COLORS.RESET .. "\n"
+	local footer2_formatted = TERM_COLORS.RESET ..
+		TERM_COLORS.SECTION_ALT .. line2 .. TERM_CODES.ERASE_INLINE .. TERM_COLORS.RESET
 	local footer_formatted = footer1_formatted .. footer2_formatted
 	return footer_formatted
 end
@@ -95,28 +177,109 @@ end
 ---@return string
 local function content(line)
 	assert(line ~= nil)
-	local line_tabless = string.gsub(line, "\t", string.rep(" ", DEFAULT_CFG.tabwidth))
-	local content_formatted = DEFAULT_CFG.term_colors.reset ..
-		DEFAULT_CFG.term_colors.overall .. line_tabless .. TERM_CODES.ERASE_INLINE .. DEFAULT_CFG.term_colors.reset ..
+	local line_tabless = string.gsub(line, "\t", string.rep(" ", TABWIDTH))
+	local content_formatted = TERM_COLORS.RESET ..
+		TERM_COLORS.OVERALL .. line_tabless .. TERM_CODES.ERASE_INLINE .. TERM_COLORS.RESET ..
 		"\n"
 	return content_formatted
 end
 
+
+---@deprecated
+---@param rawtext string
+---@return string
+local function overlay(rawtext) -- todo fix this
+	local tabwidth = TABWIDTH
+	local root_coord = Coord.new(7,7)
+	local coord = Coord.clone(root_coord)
+	local row_span = 100 -- make this dynamic TODO
+	local col_span = 100
+	local cursor = Curs.fromCoord(coord)
+	local setcolor = TERM_COLORS.overlay
+	local resetcolor = TERM_COLORS.RESET
+	local eraseinline = TERM_CODES.ERASE_INLINE
+	assert(rawtext ~= nil)
+
+	rawtext = string.gsub(rawtext, "\t", string.rep(" ", tabwidth)) -- sub the tabs
+	local lines = string.gmatch(rawtext, ".-\r?\n") -- for line in (text .. "\n"):gmatch("(.-)\r?\n")
+	local to_write = ""
+	for line in lines do
+		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. line .. eraseinline)
+		Curs.down(cursor)
+	end
+	return to_write
+end
+
+---
+
 ------------------------------
 -- APP LOGIC...
 --
-ARGS = arg
+TermComponent = {}
+---@param self TermComponent
+---@param opts TermComponentOpts
+---@return TermComponent
+function TermComponent:new(opts)
+	self.id = os.time() -- this is temp, todo
+	self.kind = opts.kind
+	self.name = opts.name
+	self.hidden = opts.hidden
+	self.topleft = opts.topleft
+	self.rspan = opts.rspan
+	self.cspan = opts.cspan
+	self.template = opts.template
+	self.vars = opts.vars
+	self.color = opts.color
+	return self
+end
+function TermComponent:setTemplate(s)
+	self.template = s
+end
+function TermComponent:getVar(k)
+	return self.vars[k]
+end
+function TermComponent:setVar(k, v)
+	self.vars[k] = v
+end
+function TermComponent:getVars()
+	return self.vars
+end
+function TermComponent:setVars(dict)
+	for k,v in ipairs(dict) do
+		self.vars[k] = v
+	end
+end
+function TermComponent:render()
+
+	local tabwidth = 4
+	local root_coord = self.topleft
+	local coord = Coord.clone(root_coord)
+	local row_span = self.rspan
+	local col_span = self.cspan -- not used atm
+	local cursor = Curs.fromCoord(coord)
+	local setcolor = self.color
+	local resetcolor = TERM_COLORS.RESET
+	local eraseinline = TERM_CODES.ERASE_INLINE
+
+	local minus_tabs = sanitizeTabs(self.template, tabwidth)
+	local lines = splitByNewlines(minus_tabs)
+	local to_write = ""
+	for line in lines do
+		local cropped = string.sub(line, 1, self.cspan)
+		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. cropped .. eraseinline)
+		Curs.down(cursor)
+	end
+	return to_write
+end
+
 ViewLuaApp = {}
-
-
 --- returns init app state
 ---@param args string
----@param cfg Config
 ---@return ViewLuaApp | nil
-function ViewLuaApp:new(args, cfg)
+function ViewLuaApp:new(args)
 	-- args
 	if #args ~= 1 then
-		print(cfg.cli_usage)
+		print(CLI_USAGE)
 		return nil
 	end
 	-- assumption: we get ascii encoded file i.e. 8 byte chars
@@ -148,10 +311,10 @@ function ViewLuaApp:new(args, cfg)
 	end
 
 	self.inq = {}
-	self.cfg = cfg
+	-- self.cfg = cfg
 	self.fhandle = file_handle
 	self.fpath = in_file_path
-	self.pallette = cfg.term_colors
+	self.pallette = TERM_COLORS
 
 	self.inStream = uv.new_tty(STDIN, true)
 	self.inStream:set_mode(UV_TTY_MODE_RAW)
@@ -191,11 +354,19 @@ function ViewLuaApp:new(args, cfg)
 		r = rows,
 		v_r = view_rows, -- temp hack
 		c = cols,
-		h = cfg.console_height,
-		w = cfg.console_width,
+		h = CONSOLE_HEIGHT,
+		w = CONSOLE_WIDTH,
+		components = {} -- todo, this likely doesn't belong in state, 
 	}
 
 	return self
+end
+
+---@param tc TermComponent
+---@return boolean, integer
+function ViewLuaApp:attachComponent(tc)
+	table.insert(self.appState.components, tc)
+	return true, #self.appState.components
 end
 
 function ViewLuaApp:clearScreen()
@@ -219,7 +390,9 @@ function ViewLuaApp:processInput()
 
 	if self.appState.mode == "NORMAL" then
 		local key_in = table.remove(self.inq, 1)
-		if key_in == "j" or key_in == KEY_LITERAL.DOWN then
+		if key_in == "?" then
+			self.toggleOverlays(self)
+		elseif key_in == "j" or key_in == KEY_LITERAL.DOWN then
 			self.appState = self.scrollView(self.appState, 1, 1)
 		elseif key_in == KEY_LITERAL.PGDN then
 			self.appState = self.scrollPage(self.appState, -1, 1)
@@ -230,10 +403,12 @@ function ViewLuaApp:processInput()
 		elseif key_in == "/" then
 			self.appState = self.switchToSearchMode(self.appState)
 		elseif key_in == KEY_LITERAL.ESC then
+			self.toggleOverlays(self)
 			self.appState = self.switchToNormalMode(self.appState)
 		elseif key_in == "q" then
 
 			--sanity resetting ...
+			-- self.outStream:write(TERM_CODES.CLEAR)
 			self.outStream:set_mode(UV_TTY_MODE_NORMAL)
 			self.inStream:set_mode(UV_TTY_MODE_NORMAL)
 			self.errStream:set_mode(UV_TTY_MODE_NORMAL)
@@ -297,6 +472,11 @@ function ViewLuaApp:renderFrame()
 	self:showHeader()
 	self:showLines()
 	self:showFooter()
+	for _,comp in pairs(self.appState.components) do
+		if comp.hidden == false then
+			self.outStream:write(comp:render())
+		end
+	end
 end
 
 function ViewLuaApp:update()
@@ -304,6 +484,17 @@ function ViewLuaApp:update()
 end
 
 function ViewLuaApp:beginLooping()
+	-- setup comps
+	local helpComponent = TermComponent:new({
+		kind = "overlay",
+		color = TERM_COLORS.OVERLAY,
+		topleft = Coord.new(7,7), rspan = 100, cspan = 100,
+		hidden = true,
+		template = HELP
+	})
+	table.insert(self.appState.components, helpComponent)
+
+
 	local f = function() self.update(self) end
 	local success, error, error_name = self.timer:start(TICK_MS, TICK_MS, f)
 	if not success and error and error_name then
@@ -326,7 +517,7 @@ end
 
 function ViewLuaApp:showHeader()
 	local l1 = "VYUU | File: " .. self.appState.fname
-	local l2 = string.rep("-", self.appState.c)
+	local l2 = string.rep("_", self.appState.c)
 	local to_render = header(l1, l2)
 	self.outStream:write(to_render, nil)
 end
@@ -360,9 +551,24 @@ function ViewLuaApp:showFooter()
 	end
 	local footer1_string = string.format("lines %d..%d/%d |%3d%% %s | mode: %s | %s",
 		lu, lb, lc, p, top_bot_frame_str, mode, message)
-	local footer2_string = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] ?: " .. self.appState.search_qry
+	local footer2_string = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] [Help ?] : " .. self.appState.search_qry
 	local to_render = footer(footer1_string, footer2_string)
 	self.outStream:write(to_render, nil)
+end
+
+---@deprecated
+function ViewLuaApp:printOverlay()
+	local to_render = overlay(self.cfg.help)
+	self.outStream:write(to_render, nil)
+end
+
+
+function ViewLuaApp.toggleOverlays(self)
+	for _,comp in pairs(self.appState.components) do
+		if comp.kind == "overlay" then
+			comp.hidden = not comp.hidden
+		end
+	end
 end
 
 ---@param app_state AppState
@@ -547,7 +753,7 @@ end
 --- BOOTSTRAPPING IT ALL...
 ---
 function RunApp(args)
-	local app = ViewLuaApp:new(args, DEFAULT_CFG)
+	local app = ViewLuaApp:new(args)
 	if app == nil then
 		io.stderr:write("Couldn't initialize vyuu\nexiting...\n")
 		return nil
