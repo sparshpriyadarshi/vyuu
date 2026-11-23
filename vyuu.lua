@@ -185,31 +185,6 @@ local function content(line)
 end
 
 
----@deprecated
----@param rawtext string
----@return string
-local function overlay(rawtext) -- todo fix this
-	local tabwidth = TABWIDTH
-	local root_coord = Coord.new(7,7)
-	local coord = Coord.clone(root_coord)
-	local row_span = 100 -- make this dynamic TODO
-	local col_span = 100
-	local cursor = Curs.fromCoord(coord)
-	local setcolor = TERM_COLORS.overlay
-	local resetcolor = TERM_COLORS.RESET
-	local eraseinline = TERM_CODES.ERASE_INLINE
-	assert(rawtext ~= nil)
-
-	rawtext = string.gsub(rawtext, "\t", string.rep(" ", tabwidth)) -- sub the tabs
-	local lines = string.gmatch(rawtext, ".-\r?\n") -- for line in (text .. "\n"):gmatch("(.-)\r?\n")
-	local to_write = ""
-	for line in lines do
-		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. line .. eraseinline)
-		Curs.down(cursor)
-	end
-	return to_write
-end
-
 ---
 
 ------------------------------
@@ -553,12 +528,6 @@ function ViewLuaApp:showFooter()
 		lu, lb, lc, p, top_bot_frame_str, mode, message)
 	local footer2_string = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] [Help ?] : " .. self.appState.search_qry
 	local to_render = footer(footer1_string, footer2_string)
-	self.outStream:write(to_render, nil)
-end
-
----@deprecated
-function ViewLuaApp:printOverlay()
-	local to_render = overlay(self.cfg.help)
 	self.outStream:write(to_render, nil)
 end
 
