@@ -14,11 +14,12 @@ ARGS = arg -- ofc
 -- -------
 -- CONFIGURATION
 CLI_USAGE = "Usage: vyoo.lua <the-filepath>"
-HELP = [[ Usage: vyoo.lua <the-filepath>
+HELP = [[Usage: vyoo.lua <the-filepath>
 
 ----------------------------------------------------
 vyuu: experimental terminal file "view"-er or pager.
 ----------------------------------------------------
+
 - scroll using UP | DOWN or PAGEUP | PAGEDOWN
 
 - / to perform text search
@@ -29,6 +30,7 @@ vyuu: experimental terminal file "view"-er or pager.
 
 - ? to view this help-overlay
 
+-----------------------------------------------------
 											...Press ESCAPE to close this overlay
 
 ---
@@ -42,7 +44,7 @@ TERM_COLORS = { -- making sense of these atm not a priority TODO fix
 	OVERALL = "\27[47;30m",
 	SECTION = "\27[1;44;37m",
 	SECTION_ALT = "\27[1;45;37m",
-	OVERLAY = "\27[1;44;33m" -- 1 for bright
+	OVERLAY = "\27[43;30m" -- 1 for bright
 }
 
 -- --------------
@@ -224,6 +226,7 @@ function TermComponent:setVars(dict)
 		self.vars[k] = v
 	end
 end
+
 function TermComponent:render()
 
 	local tabwidth = 4
@@ -239,11 +242,18 @@ function TermComponent:render()
 	local minus_tabs = sanitizeTabs(self.template, tabwidth)
 	local lines = splitByNewlines(minus_tabs)
 	local to_write = ""
-	for line in lines do
-		local cropped = string.sub(line, 1, self.cspan)
-		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. cropped .. eraseinline)
+	--pass1 bg
+	for r = 1, row_span do
+		to_write = to_write..(Curs.cmd(cursor)..setcolor..string.rep(" ",col_span))
 		Curs.down(cursor)
 	end
+	--pass2 fg
+	cursor = Curs.fromCoord(coord) --reseting it
+	for line in lines do
+		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. line)
+		Curs.down(cursor)
+	end
+	to_write = to_write..resetcolor
 	return to_write
 end
 
@@ -331,7 +341,7 @@ function ViewLuaApp:new(args)
 		c = cols,
 		h = CONSOLE_HEIGHT,
 		w = CONSOLE_WIDTH,
-		components = {} -- todo, this likely doesn't belong in state, 
+		components = {} -- todo, this likely doesn't belong in state,
 	}
 
 	return self
@@ -454,7 +464,7 @@ function ViewLuaApp:beginLooping()
 	local helpComponent = TermComponent:new({
 		kind = "overlay",
 		color = TERM_COLORS.OVERLAY,
-		topleft = Coord.new(7,7), rspan = 100, cspan = 100,
+		topleft = Coord.new(8,8), rspan = 20, cspan = 100,
 		hidden = true,
 		template = HELP
 	})
