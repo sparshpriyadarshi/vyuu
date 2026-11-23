@@ -348,15 +348,6 @@ function ViewLuaApp:clearScreen()
 	self.outStream:write(TERM_CODES.CLEAR, nil) -- side fx ?
 end
 
----@deprecated
---- don't use me apart from debugging
-function ViewLuaApp:showDbgInfo()
-	local dbg_msg = self.appState.dbg_msg
-	if dbg_msg ~= nil then
-		self.outStream:write(os.time() .. ": " .. dbg_msg, nil)
-	end
-end
-
 ---@return integer
 function ViewLuaApp:processInput()
 	if #self.inq <= 0 then
