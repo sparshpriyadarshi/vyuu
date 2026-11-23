@@ -701,13 +701,6 @@ function ViewLuaApp.showSearchMatches(app_state)
 	return app_state
 end
 
----@param r integer
----@param c integer
-function ViewLuaApp.printAtRC(self, r, c)
-	assert(self, "app should be initialized first")
-	self.outStream:write(string.format("print at %d%d", r, c), nil)
-end
-
 
 ---
 --- BOOTSTRAPPING IT ALL...
