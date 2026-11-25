@@ -19,7 +19,7 @@ ViewLuaApp = {}
 
 ---@alias TermComponentOpts {id:integer,kind:string,name:string,hidden:boolean,topleft:Coord,rspan:integer,cspan:integer,template:string,vars:{[string]:any},color:string}
 
----@alias TermComponentTypes "root"|"header"|"main"|"float"|"footer"
+---@alias TermComponentTypes "base"|"root"|"header"|"main"|"float"|"footer"
 
 ---@class TermComponent
 ---@field id integer
@@ -50,7 +50,7 @@ TermComponent = {}
 ---@field f_r integer?
 ---@field v_r integer?
 ---@field r integer
----@field c integer
+---@field c integer -- column width
 ---@field w integer
 ---@field h integer
 ---@field components TermComponent[]

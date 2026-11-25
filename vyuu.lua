@@ -31,7 +31,7 @@ vyuu: experimental terminal file "view"-er or pager.
 - ? to view this help-overlay
 
 -----------------------------------------------------
-											...Press ESCAPE to close this overlay
+                ...Press ESCAPE to close this overlay
 
 ---
    Handmade in Lua.
@@ -84,50 +84,141 @@ local TICK_MS = 100
 ---@class Coord
 ---@field r integer
 ---@field c integer
-Coord = {}
-function Coord.new(r, c) -- row,col
-	return { r = r, c = c }
-end
-function Coord.clone(coord)
-	return { r = coord.r, c = coord.c }
+Coord = { r = 1, c = 1 }
+Coord.__index = Coord
+
+local function resolveNewArgs(defaultCls, a1, a2, a3)
+	local cls = defaultCls
+	local arg1, arg2 = a1, a2
+	if type(a1) == "table" and rawget(a1, "__index") == a1 then
+		cls = a1
+		arg1, arg2 = a2, a3
+	end
+	local o
+	if type(arg1) == "number" and type(arg2) == "number" then
+		o = { r = arg1, c = arg2 }
+	elseif type(arg1) == "table" then
+		if getmetatable(arg1) ~= nil then
+			o = { r = arg1.r, c = arg1.c }
+		else
+			o = arg1
+			if o.r == nil and o.c == nil and type(o[1]) == "number" and type(o[2]) == "number" then
+				o = { r = o[1], c = o[2] }
+			end
+		end
+	elseif arg1 == nil then
+		o = {}
+	else
+		error("Invalid arguments to new(): expected table or (r, c)")
+	end
+	if o.r == nil then o.r = cls.r or 1 end
+	if o.c == nil then o.c = cls.c or 1 end
+	assert(type(o.r) == "number" and type(o.c) == "number", "Coord requires numeric r and c")
+	setmetatable(o, cls)
+	cls.__index = cls
+	return o
 end
 
----@class Curs
+---Creates a new Coord (supports both `Coord:new(...)` and `Coord.new(...)`).
+---@return Coord
+function Coord.new(...)
+	return resolveNewArgs(Coord, ...)
+end
+
+---Returns a copy of this Coord (or subclass instance) with the same metatable.
+---@return Coord
+function Coord:clone()
+	assert(self ~= nil and self.r ~= nil and self.c ~= nil)
+	local cls = getmetatable(self) or Coord
+	return cls:new({ r = self.r, c = self.c })
+end
+
+---Updates row and column in place.
+---@param r integer
+---@param c integer
+---@return Coord
+function Coord:set(r, c)
+	assert(type(r) == "number" and type(c) == "number", "Coord:set requires numeric r and c")
+	self.r = r
+	self.c = c
+	return self
+end
+
+---@return string
+function Coord:tostring()
+	return string.format("coord(%d,%d)", self.r, self.c)
+end
+
+Coord.__tostring = Coord.tostring
+Coord.__eq = function(a, b)
+	return type(a) == "table" and type(b) == "table" and a.r == b.r and a.c == b.c
+end
+
+---@class Curs : Coord
 ---@field r integer
 ---@field c integer
-local Curs = {}        -- barely a cursor...
-function Curs.new(r, c) --row,col
-	return { r = r, c = c }
-end
+Curs = Coord:new({ r = 1, c = 1 })
+Curs.__index = Curs
 
+---Creates a new Curs extending Coord (supports both `Curs:new(...)` and `Curs.new(...)`).
 ---@return Curs
-function Curs.fromCoord(coord)
-	return { r = coord.r, c = coord.c }
-end
-function Curs.set(curs, r, c)
-	curs.r = r
-	curs.c = c
-end
-function Curs.tostring(curs) -- todo fix
-	return string.format("curs(%d,%d)",curs.r,curs.c)
+function Curs.new(...)
+	return resolveNewArgs(Curs, ...)
 end
 
----@param curs Curs
+---Creates a Curs positioned at the given Coord (supports `Curs.fromCoord(coord)` and `Curs:fromCoord(coord)`).
+---@param coord Coord
+---@return Curs
+function Curs:fromCoord(coord)
+	local target = coord
+	local cls = self
+	if coord == nil then
+		target = self
+		cls = Curs
+	end
+	assert(target ~= nil and target.r ~= nil and target.c ~= nil, "Curs.fromCoord requires a valid Coord")
+	return cls:new({ r = target.r, c = target.c })
+end
+
 ---@return string
-function Curs.cmd(curs)
-	return string.format("\27[%d;%dH",curs.r,curs.c)
+function Curs:tostring()
+	return string.format("curs(%d,%d)", self.r, self.c)
 end
-function Curs.down(curs)
-	curs.r = curs.r + 1
+
+Curs.__tostring = Curs.tostring
+Curs.__eq = Coord.__eq
+
+---@return string
+function Curs:cmd()
+	return string.format(TERM_CODES.CURSOR_R_C, self.r, self.c)
 end
-function Curs.up(curs)
-	curs.r = curs.r - 1
+
+---@param n integer?
+---@return Curs
+function Curs:down(n)
+	self.r = self.r + (n or 1)
+	return self
 end
-function Curs.left(curs)
-	curs.c = curs.c - 1
+
+---@param n integer?
+---@return Curs
+function Curs:up(n)
+	self.r = self.r - (n or 1)
+	return self
 end
-function Curs.right(curs)
-	curs.c = curs.c + 1
+
+---@param n integer?
+---@return Curs
+function Curs:left(n)
+	self.c = self.c - (n or 1)
+	return self
+end
+
+---@param n integer?
+---@return Curs
+function Curs:right(n)
+	self.c = self.c + (n or 1)
+	return self
 end
 
 ---
@@ -141,7 +232,13 @@ local function sanitizeTabs(s, tabwidth)
 end
 
 local function splitByNewlines(s)
-	return string.gmatch(s, ".-\r?\n") -- for line in (text .. "\n"):gmatch("(.-)\r?\n")
+	if s == "" then
+		return function() return nil end
+	end
+	if string.sub(s, -1) ~= "\n" then
+		s = s .. "\n"
+	end
+	return string.gmatch(s, "(.-)\r?\n")
 end
 
 
@@ -193,24 +290,52 @@ end
 -- APP LOGIC...
 --
 TermComponent = {}
----@param self TermComponent
----@param opts TermComponentOpts
----@return TermComponent
-function TermComponent:new(opts)
+function TermComponent:new(o)
+	o = o or {} -- create if not provided......
+	setmetatable(o, self)
+	self.__index = self
 	self.id = os.time() -- this is temp, todo
-	self.kind = opts.kind
-	self.name = opts.name
-	self.hidden = opts.hidden
-	self.topleft = opts.topleft
-	self.rspan = opts.rspan
-	self.cspan = opts.cspan
-	self.template = opts.template
-	self.vars = opts.vars
-	self.color = opts.color
-	return self
+	self.kind = "base"
+	self.name = "unnamed"
+	self.hidden = false
+	self.topleft = Coord.new({r = 1,c = 1})
+	self.rspan = 40
+	self.cspan = 40
+	self.template = "templ="..self.id
+	self.vars = {}
+	self.color = TERM_COLORS.OVERALL
+	return o
 end
-function TermComponent:setTemplate(s)
-	self.template = s
+
+function TermComponent:setName(name)
+	self.name = name
+end
+
+function TermComponent:setHidden(hidden)
+	self.hidden = hidden
+end
+
+function TermComponent:setTopleft(coord)
+	self.topleft = coord
+end
+
+function TermComponent:setRspan(rspan)
+	self.rspan = rspan
+end
+
+function TermComponent:setCspan(cspan)
+	self.cspan = cspan
+end
+
+function TermComponent:setColor(color)
+	self.color = color
+end
+
+function TermComponent:setTemplate(template)
+	self.template = template
+end
+function TermComponent:setKind(kind)
+	self.kind = kind
 end
 function TermComponent:getVar(k)
 	return self.vars[k]
@@ -227,8 +352,10 @@ function TermComponent:setVars(dict)
 	end
 end
 
-function TermComponent:render()
 
+--- Terminal sequences as a string
+---@return string
+function TermComponent:render()
 	local tabwidth = 4
 	local root_coord = self.topleft
 	local coord = Coord.clone(root_coord)
@@ -243,20 +370,30 @@ function TermComponent:render()
 	local lines = splitByNewlines(minus_tabs)
 	local to_write = ""
 	--pass1 bg
-	for r = 1, row_span do
+	for _ = 1, row_span do
 		to_write = to_write..(Curs.cmd(cursor)..setcolor..string.rep(" ",col_span))
 		Curs.down(cursor)
 	end
 	--pass2 fg
 	cursor = Curs.fromCoord(coord) --reseting it
+	local r = 1
 	for line in lines do
+		if r > row_span then
+			break
+		end
+		if #line > col_span then
+			line = string.sub(line, 1, col_span)
+		end
 		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. line)
 		Curs.down(cursor)
+		r = r + 1
 	end
 	to_write = to_write..resetcolor
 	return to_write
 end
 
+
+-- i think this implies a singleton ?
 ViewLuaApp = {}
 --- returns init app state
 ---@param args string
@@ -345,13 +482,6 @@ function ViewLuaApp:new(args)
 	}
 
 	return self
-end
-
----@param tc TermComponent
----@return boolean, integer
-function ViewLuaApp:attachComponent(tc)
-	table.insert(self.appState.components, tc)
-	return true, #self.appState.components
 end
 
 function ViewLuaApp:clearScreen()
@@ -445,12 +575,17 @@ end
 
 function ViewLuaApp:renderFrame()
 	self:clearScreen()
-	self:showHeader()
+	for _,comp in pairs(self.appState.components) do
+		if comp.hidden == false and comp.kind ~= "overlay" then
+			self.outStream:write(comp:render(), nil)
+		end
+	end
+	-- self:showHeader()
 	self:showLines()
 	self:showFooter()
 	for _,comp in pairs(self.appState.components) do
-		if comp.hidden == false then
-			self.outStream:write(comp:render())
+		if comp.hidden == false and comp.kind == "overlay" then
+			self.outStream:write(comp:render(), nil)
 		end
 	end
 end
@@ -461,15 +596,53 @@ end
 
 function ViewLuaApp:beginLooping()
 	-- setup comps
-	local helpComponent = TermComponent:new({
-		kind = "overlay",
-		color = TERM_COLORS.OVERLAY,
-		topleft = Coord.new(8,8), rspan = 20, cspan = 100,
-		hidden = true,
-		template = HELP
+	local headerComponent = TermComponent:new({
+		kind = "header",
+		color = TERM_COLORS.SECTION,
+		topleft = Coord.new({r = 1, c = 1}),
+		rspan = self.appState.h_r,
+		cspan = self.appState.c,
+		hidden = false,
+		template = string.format("NVYUU | File: %s\n%s", self.appState.fname, string.rep("_", self.appState.c))
 	})
-	table.insert(self.appState.components, helpComponent)
 
+	-- headerComponent:setKind("header")
+	-- headerComponent:setColor(TERM_COLORS.SECTION)
+	-- headerComponent:setTopleft(Coord.new({1, 1}))
+	-- headerComponent:setRspan(self.appState.h_r)
+	-- headerComponent:setCspan(self.appState.c)
+	-- headerComponent:setHidden(false)
+	-- headerComponent:setTemplate(string.format("NVYUU | File: %s\n%s", self.appState.fname,
+	-- 	string.rep("_", self.appState.c)))
+
+	local help_tabless = sanitizeTabs(HELP, TABWIDTH)
+	local help_rows = 0
+	local help_cols = 0
+	for line in splitByNewlines(help_tabless) do
+		help_rows = help_rows + 1
+		if #line > help_cols then
+			help_cols = #line
+		end
+	end
+	local avail_rows = math.max(1, self.appState.r - self.appState.h_r)
+	local overlay_rspan = math.min(help_rows, avail_rows)
+	local overlay_cspan = math.min(help_cols + 2, self.appState.c)
+	local view_avail_rows = math.max(overlay_rspan, self.appState.v_r)
+	local overlay_r = self.appState.h_r + 1 + math.max(0, math.floor((view_avail_rows - overlay_rspan) / 2))
+	local overlay_c = math.max(1, math.floor((self.appState.c - overlay_cspan) / 2) + 1)
+
+	local helpComponent = TermComponent:new()
+	helpComponent:setKind("overlay")
+	helpComponent:setColor(TERM_COLORS.OVERLAY)
+	helpComponent:setTopleft(Coord.new({r = overlay_r, c = overlay_c}))
+	helpComponent:setRspan(overlay_rspan)
+	helpComponent:setCspan(overlay_cspan)
+	helpComponent:setHidden(true)
+	helpComponent:setTemplate(HELP)
+	table.insert(self.appState.components, headerComponent)
+	table.insert(self.appState.components, helpComponent)
+	-- print(inspect.inspect(self.appState.components))
+	-- _ = io.read()
 
 	local f = function() self.update(self) end
 	local success, error, error_name = self.timer:start(TICK_MS, TICK_MS, f)
@@ -487,6 +660,7 @@ function ViewLuaApp:beginLooping()
 		end
 	end)
 
+	self:renderFrame()
 	local run_status = uv.run("default") -- this spins off everything apparently
 	return run_status, nil
 end
@@ -499,6 +673,7 @@ function ViewLuaApp:showHeader()
 end
 
 function ViewLuaApp:showLines()
+	self.outStream:write(Curs.new(self.appState.h_r + 1, 1):cmd(), nil)
 	--  -1 for 1based, -2 to offset by header footer rows...
 	for line_num = self.appState.view_offset, self.appState.view_offset + self.appState.v_r - 1 do
 		local line_val = "~"
@@ -510,6 +685,7 @@ function ViewLuaApp:showLines()
 end
 
 function ViewLuaApp:showFooter()
+	self.outStream:write(Curs.new(self.appState.h_r + self.appState.v_r + 1, 1):cmd(), nil)
 	local mode = self.appState.mode
 	local message = self.appState.message
 	local lu = self.appState.view_offset
@@ -729,3 +905,8 @@ if Errors then
 else
 	io.stdout:write("\n..bye\n")
 end
+
+
+
+
+
