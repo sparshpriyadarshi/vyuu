@@ -79,7 +79,7 @@ local STDOUT = 1
 local STDERR = 2
 local UV_TTY_MODE_NORMAL = 0
 local UV_TTY_MODE_RAW = 1
-local TICK_MS = 100
+local TICK_MS = 10
 
 --#Coord,Curs just functions for now, serve purpose;
 ---lua OOP is clunky and not exactly the way to go....
