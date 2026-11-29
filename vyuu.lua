@@ -10,7 +10,6 @@ local uv = require("luv")
 
 ARGS = arg -- ofc
 
-
 -- -------
 -- CONFIGURATION
 CLI_USAGE = "Usage: vyoo.lua <the-filepath>"
@@ -31,7 +30,7 @@ vyuu: experimental terminal file "view"-er or pager.
 - ? to view this help-overlay
 
 -----------------------------------------------------
-											...Press ESCAPE to close this overlay
+								...Press ESCAPE to close this overlay
 
 ---
    Handmade in Lua.
@@ -81,71 +80,112 @@ local UV_TTY_MODE_NORMAL = 0
 local UV_TTY_MODE_RAW = 1
 local TICK_MS = 100
 
----@class Coord
----@field r integer
----@field c integer
+--#Coord,Curs just functions for now, serve purpose;
+---lua OOP is clunky and not exactly the way to go....
+---some day I'll get it and refactor; but not today
+
+---Coordinates, RowCol
 Coord = {}
-function Coord.new(r, c) -- row,col
-	return { r = r, c = c }
+--gimme {r>=1 and c>=1}
+function Coord.New(rv, cv) -- row,col
+	return { r = rv, c = cv }
 end
-function Coord.clone(coord)
+function Coord.Copy(coord) -- row,col
 	return { r = coord.r, c = coord.c }
 end
 
----@class Curs
----@field r integer
----@field c integer
-local Curs = {}        -- barely a cursor...
-function Curs.new(r, c) --row,col
-	return { r = r, c = c }
+---Cursor, from Coords
+Curs = {}        -- barely a cursor...
+function Curs.FromCoord(coord)
+	return { r = coord.r, c = coord.c, tmpl = "\27[%d;%dH" }--tmpl useless
+end
+function Curs.Cmd(curs)
+	return string.format("\27[%d;%dH", curs.r, curs.c)
+end
+function Curs.Down(curs)
+	return { r = curs.r + 1, c = curs.c, curs.tmpl }
+end
+function Curs.Up(curs)
+	return { r = curs.r - 1, c = curs.c, curs.tmpl }
+end
+function Curs.Left(curs)
+	return { r = curs.r, c = curs.c-1, curs.tmpl }
+end
+function Curs.Right(curs)
+	return { r = curs.r, c = curs.c+1, curs.tmpl }
 end
 
----@return Curs
-function Curs.fromCoord(coord)
-	return { r = coord.r, c = coord.c }
-end
-function Curs.set(curs, r, c)
-	curs.r = r
-	curs.c = c
-end
-function Curs.tostring(curs) -- todo fix
-	return string.format("curs(%d,%d)",curs.r,curs.c)
-end
+--#end Coord,Curs
 
----@param curs Curs
----@return string
-function Curs.cmd(curs)
-	return string.format("\27[%d;%dH",curs.r,curs.c)
-end
-function Curs.down(curs)
-	curs.r = curs.r + 1
-end
-function Curs.up(curs)
-	curs.r = curs.r - 1
-end
-function Curs.left(curs)
-	curs.c = curs.c - 1
-end
-function Curs.right(curs)
-	curs.c = curs.c + 1
-end
-
----
 
 -- -------
 --- UTILS
 ---
 
+
+---@param s string template
+---@param state table dictionary for attributes to add in the template
+local function parseInts(s, state)
+	local result = ""
+	local int_start, int_end, capture = nil, nil, nil
+	local subdone = false
+	repeat
+		int_start, int_end, capture = string.find(s, "{{I:(%w-)}}")
+		if int_start == nil or int_end == nil then
+			subdone = true
+		else
+			result = string.sub(s, 1, int_start-1) .. state[capture] .. string.sub(s, int_end+1, string.len(s))
+			s = result
+		end
+	until subdone
+	return s
+end
+
+---@param s string template string
+---@param state table dictionary for attributes to add in the template
+local function parseStrings(s, state)
+	local result = ""
+	local int_start, int_end, capture = nil, nil, nil
+	local subdone = false
+	repeat
+		int_start, int_end, capture = string.find(s, "{{S:(%w-)}}")
+		if int_start == nil or int_end == nil then
+			subdone = true
+		else
+			local left = string.sub(s,1,int_start-1)
+			local right = string.sub(s,int_end+1,string.len(s))
+
+			result = left.. state[capture] ..right
+			s = result
+		end
+	until subdone
+	return s
+end
+
+-- calculate str value injecting state variables from appState to template t; probably an inverse-parse
+-- {{I:<int-variable>}}, {{S:<str-variable>}}; variables in state dict
+---@param t string
+---@param state table
+---@return string
+local function parseTemplate(t, state)
+	local r1 = parseInts(t, state)
+	local r2 = parseStrings(r1, state)
+	return r2
+end
+
+-- tab is a control char; should become spaces...
 local function sanitizeTabs(s, tabwidth)
 	return string.gsub(s, "\t", string.rep(" ", tabwidth)) -- sub the tabs
 end
 
+
 local function splitByNewlines(s)
-	return string.gmatch(s, ".-\r?\n") -- for line in (text .. "\n"):gmatch("(.-)\r?\n")
+	return string.gmatch(s.."\n", "(.-)\r?\n")
 end
 
 
 ---takes text lines and decorates in a "header format"
+---@deprecated
 ---@param line1 string
 ---@param line2 string
 ---@return string
@@ -161,6 +201,7 @@ local function header(line1, line2)
 end
 
 ---takes text lines and decorates in a "footer format"
+---@deprecated
 ---@param line1 string
 ---@param line2 string
 ---@return string
@@ -175,6 +216,7 @@ local function footer(line1, line2)
 end
 
 ---takes a text line and decorates in a "main/content format"
+---@deprecated
 ---@param line string
 ---@return string
 local function content(line)
@@ -192,71 +234,65 @@ end
 ------------------------------
 -- APP LOGIC...
 --
-TermComponent = {}
+TermComponent = {} -- template parsing constraint... vars should be alphanumeric
 ---@param self TermComponent
----@param opts TermComponentOpts
 ---@return TermComponent
 function TermComponent:new(opts)
-	self.id = os.time() -- this is temp, todo
-	self.kind = opts.kind
-	self.name = opts.name
-	self.hidden = opts.hidden
-	self.topleft = opts.topleft
-	self.rspan = opts.rspan
-	self.cspan = opts.cspan
-	self.template = opts.template
-	self.vars = opts.vars
-	self.color = opts.color
-	return self
+	local newObj = {
+		id = os.time(), -- this is temp, todo
+		kind = opts.kind,
+		name = opts.name,
+		hidden = opts.hidden,
+		topleft = opts.topleft,
+		rspan = opts.rspan,
+		cspan = opts.cspan,
+		template = opts.template,
+		localState = opts.localState,
+		update = opts.update,
+		color = opts.color,
+	}
+	self.__index = self
+	return setmetatable(newObj, self)
 end
-function TermComponent:setTemplate(s)
-	self.template = s
-end
-function TermComponent:getVar(k)
-	return self.vars[k]
-end
-function TermComponent:setVar(k, v)
-	self.vars[k] = v
-end
-function TermComponent:getVars()
-	return self.vars
-end
-function TermComponent:setVars(dict)
-	for k,v in ipairs(dict) do
-		self.vars[k] = v
-	end
-end
+
 
 function TermComponent:render()
-
 	local tabwidth = 4
 	local root_coord = self.topleft
-	local coord = Coord.clone(root_coord)
+	local coord = Coord.Copy(root_coord)
 	local row_span = self.rspan
 	local col_span = self.cspan -- not used atm
-	local cursor = Curs.fromCoord(coord)
+	local cursor = Curs.FromCoord(coord)
 	local setcolor = self.color
 	local resetcolor = TERM_COLORS.RESET
-	local eraseinline = TERM_CODES.ERASE_INLINE
+	-- local eraseinline = TERM_CODES.ERASE_INLINE
 
-	local minus_tabs = sanitizeTabs(self.template, tabwidth)
+	local parsed = self.template -- not yet
+	if self.kind ~= "main" then
+		parsed = parseTemplate(self.template, self.localState)
+	end
+
+	local minus_tabs = sanitizeTabs(parsed, tabwidth)
 	local lines = splitByNewlines(minus_tabs)
+
 	local to_write = ""
 	--pass1 bg
-	for r = 1, row_span do
-		to_write = to_write..(Curs.cmd(cursor)..setcolor..string.rep(" ",col_span))
-		Curs.down(cursor)
+	for _ = 1, row_span do
+		to_write = to_write..(Curs.Cmd(cursor)..setcolor..string.rep(" ",col_span))
+		cursor = Curs.Down(cursor)
 	end
 	--pass2 fg
-	cursor = Curs.fromCoord(coord) --reseting it
+	cursor = Curs.FromCoord(coord) --reseting it
 	for line in lines do
-		to_write = to_write .. (Curs.cmd(cursor) .. setcolor .. line)
-		Curs.down(cursor)
+		to_write = to_write .. (Curs.Cmd(cursor) .. setcolor .. line)
+		cursor = Curs.Down(cursor)
 	end
 	to_write = to_write..resetcolor
 	return to_write
 end
 
+
+-- should be singleton...
 ViewLuaApp = {}
 --- returns init app state
 ---@param args string
@@ -280,12 +316,11 @@ function ViewLuaApp:new(args)
 	end
 	assert(file_handle ~= nil)
 
-	local _, err_fh_read = file_handle:read("*a")
+	local contents, err_fh_read = file_handle:read("*a")
 	if err_fh_read then
 		io.stdout:write("ERROR: file read failure")
 	end
 	file_handle:close()
-
 
 	-- state initialization...
 	local lines = {}
@@ -325,12 +360,13 @@ function ViewLuaApp:new(args)
 	local view_rows = rows - (header_rows + footer_rows) - 1
 	self.appState = {
 		dbg_msg = "",
-		search_qry = "",
+		searchqry = "",
 		search_res_list = {},
 		search_res_idx = 1,
 		mode = "NORMAL",
 		message = "",
-		bfr = lines,
+		bfr = contents,
+		larr = lines,
 		view_offset = 1,
 		fname = args[1],
 		flinecount = line_count,
@@ -347,12 +383,13 @@ function ViewLuaApp:new(args)
 	return self
 end
 
----@param tc TermComponent
----@return boolean, integer
-function ViewLuaApp:attachComponent(tc)
-	table.insert(self.appState.components, tc)
-	return true, #self.appState.components
-end
+-- ---@deprecated
+-- ---@param tc TermComponent
+-- ---@return boolean, integer
+-- function ViewLuaApp:attachComponent(tc)
+-- 	table.insert(self.appState.components, tc)
+-- 	return true, #self.appState.components
+-- end
 
 function ViewLuaApp:clearScreen()
 	self.outStream:write(TERM_CODES.CLEAR, nil) -- side fx ?
@@ -445,10 +482,12 @@ end
 
 function ViewLuaApp:renderFrame()
 	self:clearScreen()
-	self:showHeader()
-	self:showLines()
-	self:showFooter()
-	for _,comp in pairs(self.appState.components) do
+
+	for _,comp in ipairs(self.appState.components) do
+		comp:update(self.appState)
+	end
+
+	for _,comp in ipairs(self.appState.components) do
 		if comp.hidden == false then
 			self.outStream:write(comp:render())
 		end
@@ -459,18 +498,105 @@ function ViewLuaApp:update()
 	self:processInput()
 end
 
-function ViewLuaApp:beginLooping()
+function ViewLuaApp:setupComponents()
+
 	-- setup comps
+	local headerComponent = TermComponent:new({
+		kind = "header",
+		color = TERM_COLORS.SECTION,
+		topleft = Coord.New(1, 1),
+		rspan = self.appState.h_r,
+		cspan = self.appState.c,
+		hidden = false,
+		-- template = string.format("VYUU | File: %s\n%s", self.appState.fname, string.rep("_", self.appState.c - 1))
+		template = "VYUU | File: {{S:fname}}\n{{S:subhead}}",--..string.rep("_", self.appState.c - 1),
+		localState = {fname = "", subhead = ""},
+		update = function (this, appState)
+			local fname = appState.fname
+			local subhead = string.rep("_", appState.c - 1)
+			this.localState.fname = fname
+			this.localState.subhead = subhead
+		end
+	})
+
+	local mainComponent = TermComponent:new({
+		kind = "main",
+		color = TERM_COLORS.OVERALL,
+		topleft = Coord.New(self.appState.h_r + 1, 1),
+		rspan = self.appState.v_r,
+		cspan = self.appState.c,
+		hidden = false,
+		template = self.appState.bfr
+	})
+
+	local statusComponent = TermComponent:new({
+		kind = "footer",
+		color = TERM_COLORS.SECTION_ALT,
+		topleft = Coord.New(self.appState.v_r + self.appState.h_r, 1),
+		rspan = self.appState.f_r-1,
+		cspan = self.appState.c,
+		hidden = false,
+		template ="lines {{I:lu}}-{{I:lb}}/{{I:lc}} |{{I:p}} % {{S:topbotframestr}} | mode: {{S:mode}} | {{S:message}}",
+		localState = {},
+-- local footer1_string = string.format("lines %d..%d/%d |%3d%% %s | mode: %s | %s", lu, lb, lc, p, top_bot_frame_str, mode, message)
+	})
+	statusComponent.update = function (this, appState)
+		local mode = appState.mode
+		local message = appState.message
+		local lu = appState.view_offset
+		local lb = lu + appState.v_r - 1
+		local lc = appState.flinecount
+		local p = (lb / lc) * 100.00
+		local topbotframestr = "..."
+		if lu <= 1 then
+			topbotframestr = "TOP"
+		elseif lb >= appState.flinecount then
+			-- edge case adjustment/recalc
+			lb = appState.flinecount
+			p = (lb / lc) * 100.00
+			topbotframestr = "BOT"
+		end
+		this.localState.mode = mode
+		this.localState.message = message
+		this.localState.lu = lu
+		this.localState.lb = lb
+		this.localState.lc = lc
+		this.localState.p = p
+		this.localState.topbotframestr = topbotframestr
+	end
+	local footerComponent = TermComponent:new({
+		kind = "footer",
+		color = TERM_COLORS.SECTION,
+		topleft = Coord.New(self.appState.v_r + self.appState.h_r + 1, 1),
+		rspan = self.appState.f_r-1,
+		cspan = self.appState.c,
+		hidden = false,
+		template = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] [Help ?] : {{S:searchqry}}",
+		localState = {},
+		update = function (this, appState)
+			this.localState.searchqry = appState.searchqry
+		end
+	})
 	local helpComponent = TermComponent:new({
 		kind = "overlay",
 		color = TERM_COLORS.OVERLAY,
-		topleft = Coord.new(8,8), rspan = 20, cspan = 100,
+		topleft = Coord.New(8, 8),
+		rspan = 20,
+		cspan = 100,
 		hidden = true,
-		template = HELP
+		localState = {},
+		template = HELP,
+		update = function () end
 	})
+	table.insert(self.appState.components, headerComponent)
+	-- table.insert(self.appState.components, mainComponent)
+	table.insert(self.appState.components, statusComponent)
+	table.insert(self.appState.components, footerComponent)
 	table.insert(self.appState.components, helpComponent)
+end
 
 
+function ViewLuaApp:beginLooping()
 	local f = function() self.update(self) end
 	local success, error, error_name = self.timer:start(TICK_MS, TICK_MS, f)
 	if not success and error and error_name then
@@ -502,8 +628,8 @@ function ViewLuaApp:showLines()
 	--  -1 for 1based, -2 to offset by header footer rows...
 	for line_num = self.appState.view_offset, self.appState.view_offset + self.appState.v_r - 1 do
 		local line_val = "~"
-		if (line_num <= #self.appState.bfr) then
-			line_val = self.appState.bfr[line_num]
+		if (line_num <= #self.appState.larr) then
+			line_val = self.appState.larr[line_num]
 		end
 		self.outStream:write(content(line_val))
 	end
@@ -527,7 +653,7 @@ function ViewLuaApp:showFooter()
 	end
 	local footer1_string = string.format("lines %d..%d/%d |%3d%% %s | mode: %s | %s",
 		lu, lb, lc, p, top_bot_frame_str, mode, message)
-	local footer2_string = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] [Help ?] : " .. self.appState.search_qry
+	local footer2_string = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] [Help ?] : " .. self.appState.searchqry
 	local to_render = footer(footer1_string, footer2_string)
 	self.outStream:write(to_render, nil)
 end
@@ -617,7 +743,7 @@ end
 ---@return AppState
 function ViewLuaApp.switchToNormalMode(app_state)
 	app_state.mode = "NORMAL"
-	app_state.search_qry = ""
+	app_state.searchqry = ""
 	app_state.search_res_list = {}
 	app_state.search_res_idx = 1
 	app_state.message = ""
@@ -627,8 +753,8 @@ end
 ---@param app_state AppState
 ---@return AppState
 function ViewLuaApp.switchToFoundMode(app_state)
-	for i, l in ipairs(app_state.bfr) do
-		local line_matches = string.gmatch(l, app_state.search_qry)
+	for i, l in ipairs(app_state.larr) do
+		local line_matches = string.gmatch(l, app_state.searchqry)
 		for m in line_matches do
 			local match_string = string.format("(%s:%s:%d),", l, m, i)
 			table.insert(app_state.search_res_list, i)
@@ -689,19 +815,19 @@ end
 ---@return AppState
 function ViewLuaApp.pushSearchKey(app_state, key_in)
 	assert(key_in ~= nil)
-	app_state.search_qry = app_state.search_qry .. key_in
+	app_state.searchqry = app_state.searchqry .. key_in
 	return app_state
 end
 
 ---@param app_state AppState
 ---@return AppState
 function ViewLuaApp.popSearchKey(app_state)
-	local len = string.len(app_state.search_qry)
+	local len = string.len(app_state.searchqry)
 	assert(len > -1)
 	if len == 0 then
 		return app_state
 	end
-	app_state.search_qry = string.sub(app_state.search_qry, 1, len - 1)
+	app_state.searchqry = string.sub(app_state.searchqry, 1, len - 1)
 	return app_state
 end
 
@@ -721,11 +847,14 @@ function RunApp(args)
 		io.stderr:write("Couldn't initialize vyuu\nexiting...\n")
 		return nil
 	end
+
+	app:setupComponents()
+
 	return app:beginLooping()
 end
 Status, Errors = pcall(RunApp, ARGS) -- lesgo
 if Errors then
-	io.stderr:write(string.format("Error occured! \n"))
+	io.stderr:write(string.format("Error occured! %q\n", inspect.inspect(Errors)))
 else
 	io.stdout:write("\n..bye\n")
 end

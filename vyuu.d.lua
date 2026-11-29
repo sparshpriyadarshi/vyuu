@@ -17,7 +17,6 @@
 ---@field timer uv.uv_timer_t
 ViewLuaApp = {}
 
----@alias TermComponentOpts {id:integer,kind:string,name:string,hidden:boolean,topleft:Coord,rspan:integer,cspan:integer,template:string,vars:{[string]:any},color:string}
 
 ---@alias TermComponentTypes "root"|"header"|"main"|"float"|"footer"
 
@@ -26,11 +25,12 @@ ViewLuaApp = {}
 ---@field kind TermComponentTypes
 ---@field name string
 ---@field hidden boolean
----@field topleft Coord
+---@field topleft table
 ---@field rspan integer
 ---@field cspan integer
 ---@field template string -- todo should be templated perhaps
----@field vars table -- key vals
+---@field localState table -- key vals
+---@field update function(self, AppState)
 ---@field color string
 ---@field cfg table?
 TermComponent = {}
@@ -39,10 +39,11 @@ TermComponent = {}
 ---@field mode string
 ---@field message string
 ---@field dbg_msg any -- only used for debugging
----@field search_qry string
+---@field searchqry string
 ---@field search_res_list table
 ---@field search_res_idx integer
----@field bfr table
+---@field larr table -- a line array
+---@field bfr string -- file-rawtext
 ---@field view_offset integer
 ---@field fname string
 ---@field flinecount integer
