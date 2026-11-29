@@ -12,6 +12,7 @@ ARGS = arg -- ofc
 
 -- -------
 -- CONFIGURATION
+--
 CLI_USAGE = "Usage: vyoo.lua <the-filepath>"
 HELP = [[Usage: vyoo.lua <the-filepath>
 
@@ -118,10 +119,7 @@ end
 --#end Coord,Curs
 
 
--- -------
---- UTILS
----
-
+--#Template Parsing
 
 ---@param s string template
 ---@param state table dictionary for attributes to add in the template
@@ -173,67 +171,25 @@ local function parseTemplate(t, state)
 	return r2
 end
 
+--#end Template parsing
+
+-- -------
+--- UTILS
+---
+
 -- tab is a control char; should become spaces...
 local function sanitizeTabs(s, tabwidth)
 	return string.gsub(s, "\t", string.rep(" ", tabwidth)) -- sub the tabs
 end
-
 
 local function splitByNewlines(s)
 	return string.gmatch(s.."\n", "(.-)\r?\n")
 end
 
 
----takes text lines and decorates in a "header format"
----@deprecated
----@param line1 string
----@param line2 string
----@return string
-local function header(line1, line2)
-	assert(line1 ~= nil and line2 ~= nil)
-	local l1_formatted =TERM_COLORS.RESET ..
-	TERM_COLORS.SECTION .. line1 .. TERM_CODES.ERASE_INLINE ..TERM_COLORS.RESET .. "\n"
-	local l2_formatted =TERM_COLORS.RESET ..
-		TERM_COLORS.SECTION .. line2 .. TERM_CODES.ERASE_INLINE ..TERM_COLORS.RESET.. "\n"
-
-	local header_formatted = l1_formatted .. l2_formatted
-	return header_formatted
-end
-
----takes text lines and decorates in a "footer format"
----@deprecated
----@param line1 string
----@param line2 string
----@return string
-local function footer(line1, line2)
-	assert(line1 ~= nil and line2 ~= nil)
-	local footer1_formatted = TERM_COLORS.RESET ..
-		TERM_COLORS.SECTION .. line1 .. TERM_CODES.ERASE_INLINE .. TERM_COLORS.RESET .. "\n"
-	local footer2_formatted = TERM_COLORS.RESET ..
-		TERM_COLORS.SECTION_ALT .. line2 .. TERM_CODES.ERASE_INLINE .. TERM_COLORS.RESET
-	local footer_formatted = footer1_formatted .. footer2_formatted
-	return footer_formatted
-end
-
----takes a text line and decorates in a "main/content format"
----@deprecated
----@param line string
----@return string
-local function content(line)
-	assert(line ~= nil)
-	local line_tabless = string.gsub(line, "\t", string.rep(" ", TABWIDTH))
-	local content_formatted = TERM_COLORS.RESET ..
-		TERM_COLORS.OVERALL .. line_tabless .. TERM_CODES.ERASE_INLINE .. TERM_COLORS.RESET ..
-		"\n"
-	return content_formatted
-end
-
-
 ---
 
-------------------------------
--- APP LOGIC...
---
+--# Components...
 TermComponent = {} -- template parsing constraint... vars should be alphanumeric
 ---@param self TermComponent
 ---@return TermComponent
@@ -272,6 +228,7 @@ function TermComponent:render()
 		parsed = parseTemplate(self.template, self.localState)
 	end
 
+
 	local minus_tabs = sanitizeTabs(parsed, tabwidth)
 	local lines = splitByNewlines(minus_tabs)
 
@@ -292,7 +249,12 @@ function TermComponent:render()
 end
 
 
--- should be singleton...
+
+------------------------------
+-- APP LOGIC...
+
+
+-- Should be singleton...
 ViewLuaApp = {}
 --- returns init app state
 ---@param args string
@@ -383,16 +345,9 @@ function ViewLuaApp:new(args)
 	return self
 end
 
--- ---@deprecated
--- ---@param tc TermComponent
--- ---@return boolean, integer
--- function ViewLuaApp:attachComponent(tc)
--- 	table.insert(self.appState.components, tc)
--- 	return true, #self.appState.components
--- end
 
 function ViewLuaApp:clearScreen()
-	self.outStream:write(TERM_CODES.CLEAR, nil) -- side fx ?
+	self.outStream:write(TERM_CODES.CLEAR, nil)
 end
 
 ---@return integer
@@ -400,6 +355,9 @@ function ViewLuaApp:processInput()
 	if #self.inq <= 0 then
 		return 0
 	end
+
+
+	-- Application state updates
 
 	if self.appState.mode == "NORMAL" then
 		local key_in = table.remove(self.inq, 1)
@@ -481,12 +439,14 @@ function ViewLuaApp:processInput()
 end
 
 function ViewLuaApp:renderFrame()
-	self:clearScreen()
+	-- self:clearScreen()
 
+	-- view updates
 	for _,comp in ipairs(self.appState.components) do
 		comp:update(self.appState)
 	end
 
+	-- view writing/rendering
 	for _,comp in ipairs(self.appState.components) do
 		if comp.hidden == false then
 			self.outStream:write(comp:render())
@@ -508,8 +468,7 @@ function ViewLuaApp:setupComponents()
 		rspan = self.appState.h_r,
 		cspan = self.appState.c,
 		hidden = false,
-		-- template = string.format("VYUU | File: %s\n%s", self.appState.fname, string.rep("_", self.appState.c - 1))
-		template = "VYUU | File: {{S:fname}}\n{{S:subhead}}",--..string.rep("_", self.appState.c - 1),
+		template = "VYUU | File: {{S:fname}}\n{{S:subhead}}",
 		localState = {fname = "", subhead = ""},
 		update = function (this, appState)
 			local fname = appState.fname
@@ -526,7 +485,21 @@ function ViewLuaApp:setupComponents()
 		rspan = self.appState.v_r,
 		cspan = self.appState.c,
 		hidden = false,
-		template = self.appState.bfr
+		template = "",
+		localState = { viewlines = "" },
+		update = function(this, appState)
+			this.localState.viewlines = ""
+			this.localState.view_offset = appState.view_offset
+			this.localState.v_r = appState.v_r
+			for line_num = this.localState.view_offset, this.localState.view_offset + this.localState.v_r - 1 do
+				local line_val = "~"
+				if (line_num <= #appState.larr) then
+					line_val = appState.larr[line_num]
+				end
+				this.localState.viewlines = this.localState.viewlines..line_val.."\n"
+			end
+			this.template = this.localState.viewlines
+		end
 	})
 
 	local statusComponent = TermComponent:new({
@@ -536,9 +509,8 @@ function ViewLuaApp:setupComponents()
 		rspan = self.appState.f_r-1,
 		cspan = self.appState.c,
 		hidden = false,
-		template ="lines {{I:lu}}-{{I:lb}}/{{I:lc}} |{{I:p}} % {{S:topbotframestr}} | mode: {{S:mode}} | {{S:message}}",
+		template ="lines {{I:lu}}-{{I:lb}}/{{I:lc}} |{{S:p}}% {{S:topbotframestr}} | mode: {{S:mode}} | {{S:message}}",
 		localState = {},
--- local footer1_string = string.format("lines %d..%d/%d |%3d%% %s | mode: %s | %s", lu, lb, lc, p, top_bot_frame_str, mode, message)
 	})
 	statusComponent.update = function (this, appState)
 		local mode = appState.mode
@@ -556,6 +528,8 @@ function ViewLuaApp:setupComponents()
 			p = (lb / lc) * 100.00
 			topbotframestr = "BOT"
 		end
+		p = string.format("%3.0f", p)
+
 		this.localState.mode = mode
 		this.localState.message = message
 		this.localState.lu = lu
@@ -589,7 +563,7 @@ function ViewLuaApp:setupComponents()
 		update = function () end
 	})
 	table.insert(self.appState.components, headerComponent)
-	-- table.insert(self.appState.components, mainComponent)
+	table.insert(self.appState.components, mainComponent)
 	table.insert(self.appState.components, statusComponent)
 	table.insert(self.appState.components, footerComponent)
 	table.insert(self.appState.components, helpComponent)
@@ -615,47 +589,6 @@ function ViewLuaApp:beginLooping()
 
 	local run_status = uv.run("default") -- this spins off everything apparently
 	return run_status, nil
-end
-
-function ViewLuaApp:showHeader()
-	local l1 = "VYUU | File: " .. self.appState.fname
-	local l2 = string.rep("_", self.appState.c)
-	local to_render = header(l1, l2)
-	self.outStream:write(to_render, nil)
-end
-
-function ViewLuaApp:showLines()
-	--  -1 for 1based, -2 to offset by header footer rows...
-	for line_num = self.appState.view_offset, self.appState.view_offset + self.appState.v_r - 1 do
-		local line_val = "~"
-		if (line_num <= #self.appState.larr) then
-			line_val = self.appState.larr[line_num]
-		end
-		self.outStream:write(content(line_val))
-	end
-end
-
-function ViewLuaApp:showFooter()
-	local mode = self.appState.mode
-	local message = self.appState.message
-	local lu = self.appState.view_offset
-	local lb = lu + self.appState.v_r - 1
-	local lc = self.appState.flinecount
-	local p = (lb / lc) * 100.00
-	local top_bot_frame_str = "..."
-	if lu <= 1 then
-		top_bot_frame_str = "TOP"
-	elseif lb >= self.appState.flinecount then
-		-- edge case adjustment/recalc
-		lb = self.appState.flinecount
-		p = (lb / lc) * 100.00
-		top_bot_frame_str = "BOT"
-	end
-	local footer1_string = string.format("lines %d..%d/%d |%3d%% %s | mode: %s | %s",
-		lu, lb, lc, p, top_bot_frame_str, mode, message)
-	local footer2_string = "[Navigate up,dn | pgup,pgdn] [Search /] [Quit q,esc] [Help ?] : " .. self.appState.searchqry
-	local to_render = footer(footer1_string, footer2_string)
-	self.outStream:write(to_render, nil)
 end
 
 
