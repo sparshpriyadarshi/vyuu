@@ -39,7 +39,7 @@ vyuu: experimental terminal file "view"-er or pager.
 CONSOLE_WIDTH = 80
 CONSOLE_HEIGHT = 40
 TABWIDTH = 4
-TERM_COLORS = { -- making sense of these atm not a priority TODO fix
+TERM_COLORS = {
 	RESET = "\27[0m",
 	OVERALL = "\27[47;30m",
 	SECTION = "\27[1;44;37m",
@@ -195,7 +195,7 @@ TermComponent = {} -- template parsing constraint... vars should be alphanumeric
 ---@return TermComponent
 function TermComponent:new(opts)
 	local newObj = {
-		id = os.time(), -- this is temp, todo
+		id = os.time(),
 		kind = opts.kind,
 		name = opts.name,
 		hidden = opts.hidden,
@@ -211,43 +211,51 @@ function TermComponent:new(opts)
 	return setmetatable(newObj, self)
 end
 
-
+--- Parse and execute template; generate term cmds with styling
+--- to be printed at the right coordinates..
+---@return string to_write term sequences for tty stdout
 function TermComponent:render()
 	local tabwidth = 4
 	local root_coord = self.topleft
 	local coord = Coord.Copy(root_coord)
 	local row_span = self.rspan
-	local col_span = self.cspan -- not used atm
+	local col_span = self.cspan
 	local cursor = Curs.FromCoord(coord)
 	local setcolor = self.color
 	local resetcolor = TERM_COLORS.RESET
-	-- local eraseinline = TERM_CODES.ERASE_INLINE
+	local eraseinline = TERM_CODES.ERASE_INLINE
 
 	local parsed = self.template -- not yet
-	if self.kind ~= "main" then
+	if self.kind ~= "main" then -- file contents should be verbatim
 		parsed = parseTemplate(self.template, self.localState)
 	end
-
 
 	local minus_tabs = sanitizeTabs(parsed, tabwidth)
 	local lines = splitByNewlines(minus_tabs)
 
 	local to_write = ""
-	--pass1 bg
+
+	-- pass1 bg
 	for _ = 1, row_span do
 		to_write = to_write..(Curs.Cmd(cursor)..setcolor..string.rep(" ",col_span))
 		cursor = Curs.Down(cursor)
 	end
+
 	--pass2 fg
 	cursor = Curs.FromCoord(coord) --reseting it
 	for line in lines do
-		to_write = to_write .. (Curs.Cmd(cursor) .. setcolor .. line)
+		if self.kind == "overlay" then -- special case for widths < window width
+			to_write = to_write .. (Curs.Cmd(cursor) .. setcolor .. line)
+		else
+			to_write = to_write .. (Curs.Cmd(cursor) .. setcolor .. line .. eraseinline)
+		end
 		cursor = Curs.Down(cursor)
 	end
+
 	to_write = to_write..resetcolor
+
 	return to_write
 end
-
 
 
 ------------------------------
@@ -318,8 +326,8 @@ function ViewLuaApp:new(args)
 	self.timer = uv_timer
 
 	local header_rows = 2
-	local footer_rows = 2
-	local view_rows = rows - (header_rows + footer_rows) - 1
+	local footer_rows = 1
+	local view_rows = rows - (header_rows + footer_rows)
 	self.appState = {
 		dbg_msg = "",
 		searchqry = "",
@@ -335,34 +343,35 @@ function ViewLuaApp:new(args)
 		h_r = header_rows,
 		f_r = footer_rows,
 		r = rows,
-		v_r = view_rows, -- temp hack
+		v_r = view_rows,
 		c = cols,
 		h = CONSOLE_HEIGHT,
 		w = CONSOLE_WIDTH,
-		components = {} -- todo, this likely doesn't belong in state,
+		components = {}
 	}
 
 	return self
 end
 
-
+-- terminal clear...
 function ViewLuaApp:clearScreen()
 	self.outStream:write(TERM_CODES.CLEAR, nil)
 end
 
+
+---Poll for input queued and call app state updates and renders.
 ---@return integer
 function ViewLuaApp:processInput()
-	if #self.inq <= 0 then
+	if #self.inq <= 0 then -- if no input in queue, do nothing...
 		return 0
 	end
-
 
 	-- Application state updates
 
 	if self.appState.mode == "NORMAL" then
 		local key_in = table.remove(self.inq, 1)
 		if key_in == "?" then
-			self.toggleOverlays(self)
+			self.toggleOverlays(self) -- only help for now...
 		elseif key_in == "j" or key_in == KEY_LITERAL.DOWN then
 			self.appState = self.scrollView(self.appState, 1, 1)
 		elseif key_in == KEY_LITERAL.PGDN then
@@ -374,7 +383,7 @@ function ViewLuaApp:processInput()
 		elseif key_in == "/" then
 			self.appState = self.switchToSearchMode(self.appState)
 		elseif key_in == KEY_LITERAL.ESC then
-			self.toggleOverlays(self)
+			self.hideOverlays(self) -- if any
 			self.appState = self.switchToNormalMode(self.appState)
 		elseif key_in == "q" then
 
@@ -438,6 +447,8 @@ function ViewLuaApp:processInput()
 	return -1
 end
 
+
+---Perform component state updates from app's state and write out the render
 function ViewLuaApp:renderFrame()
 	-- self:clearScreen()
 
@@ -454,10 +465,12 @@ function ViewLuaApp:renderFrame()
 	end
 end
 
+--- callback for every "tick"
 function ViewLuaApp:update()
 	self:processInput()
 end
 
+---Initialize components and attach to App global object/state
 function ViewLuaApp:setupComponents()
 
 	-- setup comps
@@ -472,7 +485,7 @@ function ViewLuaApp:setupComponents()
 		localState = {fname = "", subhead = ""},
 		update = function (this, appState)
 			local fname = appState.fname
-			local subhead = string.rep("_", appState.c - 1)
+			local subhead = string.rep(" ", appState.c - 1)
 			this.localState.fname = fname
 			this.localState.subhead = subhead
 		end
@@ -556,7 +569,7 @@ function ViewLuaApp:setupComponents()
 		color = TERM_COLORS.OVERLAY,
 		topleft = Coord.New(8, 8),
 		rspan = 20,
-		cspan = 100,
+		cspan = 80,
 		hidden = true,
 		localState = {},
 		template = HELP,
@@ -570,6 +583,7 @@ function ViewLuaApp:setupComponents()
 end
 
 
+---Setup callbacks to timer and spinoff the app..
 function ViewLuaApp:beginLooping()
 	local f = function() self.update(self) end
 	local success, error, error_name = self.timer:start(TICK_MS, TICK_MS, f)
@@ -592,10 +606,19 @@ function ViewLuaApp:beginLooping()
 end
 
 
+---@param self ViewLuaApp
 function ViewLuaApp.toggleOverlays(self)
 	for _,comp in pairs(self.appState.components) do
 		if comp.kind == "overlay" then
 			comp.hidden = not comp.hidden
+		end
+	end
+end
+---@param self ViewLuaApp
+function ViewLuaApp.hideOverlays(self)
+	for _,comp in pairs(self.appState.components) do
+		if comp.kind == "overlay" then
+			comp.hidden = true
 		end
 	end
 end
@@ -688,10 +711,8 @@ end
 function ViewLuaApp.switchToFoundMode(app_state)
 	for i, l in ipairs(app_state.larr) do
 		local line_matches = string.gmatch(l, app_state.searchqry)
-		for m in line_matches do
-			local match_string = string.format("(%s:%s:%d),", l, m, i)
+		for _ in line_matches do
 			table.insert(app_state.search_res_list, i)
-			app_state.dbg_msg = app_state.dbg_msg .. match_string
 		end
 	end
 	local count = #app_state.search_res_list
@@ -732,7 +753,7 @@ function ViewLuaApp.gotoPrevMatch(app_state)
 	local count = #app_state.search_res_list
 	if count >= 1 then
 		app_state.message = string.format("%d matches...[Next n|enter][Prev p|bksp] or [Close-search esc]", count)
-		app_state.search_res_idx = (app_state.search_res_idx - 1) % (count + 1) -- TODO fix
+		app_state.search_res_idx = (app_state.search_res_idx - 1) % (count + 1)
 		if app_state.search_res_idx == 0 then
 			app_state.search_res_idx = count
 		end

@@ -1,6 +1,5 @@
 ---@meta
 
----TODO this needs more...
 ---@alias Config table
 
 ---App handle
@@ -28,7 +27,7 @@ ViewLuaApp = {}
 ---@field topleft table
 ---@field rspan integer
 ---@field cspan integer
----@field template string -- todo should be templated perhaps
+---@field template string
 ---@field localState table -- key vals
 ---@field update function(self, AppState)
 ---@field color string
@@ -38,7 +37,6 @@ TermComponent = {}
 ---@class AppState
 ---@field mode string
 ---@field message string
----@field dbg_msg any -- only used for debugging
 ---@field searchqry string
 ---@field search_res_list table
 ---@field search_res_idx integer
