@@ -1,3 +1,4 @@
+#!/usr/bin/env lua
 -- --------------
 -- IMPORTS
 --
@@ -14,28 +15,30 @@ ARGS = arg -- ofc
 -- CONFIGURATION
 --
 CLI_USAGE = "Usage: vyoo.lua <the-filepath>"
-HELP = [[Usage: vyoo.lua <the-filepath>
+HELP = [[
+ 
+ Usage: vyoo.lua <the-filepath>
+ 
+ ----------------------------------------------------
+ vyuu: experimental terminal file "view"-er or pager.
+ ----------------------------------------------------
+ 
+ - scroll using UP | DOWN or PAGEUP | PAGEDOWN
+ 
+ - / to perform text search
+    In search mode press n | p for goto next | prev match
+    ESCAPE out to leave the search mode. (return to Normal mode)
+ 
+ - ESCAPE or q to quit (in normal mode)
+ 
+ - ? to view this help-overlay
 
-----------------------------------------------------
-vyuu: experimental terminal file "view"-er or pager.
-----------------------------------------------------
+ -----------------------------------------------------
 
-- scroll using UP | DOWN or PAGEUP | PAGEDOWN
+ 							...Press ESCAPE to close this overlay
+ Handmade in Lua...
 
-- / to perform text search
--- In search mode press n | p for goto next | prev match
--- ESCAPE out to leave the search mode. (return to Normal mode)
-
-- ESCAPE or q to quit (in normal mode)
-
-- ? to view this help-overlay
-
------------------------------------------------------
-								...Press ESCAPE to close this overlay
-
----
-   Handmade in Lua.
-]]
+ ]]
 CONSOLE_WIDTH = 80
 CONSOLE_HEIGHT = 40
 TABWIDTH = 4
